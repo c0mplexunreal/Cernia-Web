@@ -1,0 +1,102 @@
+stages:
+  - build
+  - package
+
+build_backend:
+  stage: build
+  image: rust:alpine
+  variables:
+    CARGO_HOME: "$CI_PROJECT_DIR/.cargo"
+    CARGO_PROFILE_RELEASE_STRIP: "symbols"
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: "-C target-feature=+crt-static"
+  cache:
+    key: "cargo-$CI_COMMIT_REF_SLUG"
+    paths:
+      - .cargo/bin/
+      - .cargo/registry/index/
+      - .cargo/registry/cache/
+      - .cargo/git/db/
+      - backend-rs/target/
+  before_script:
+    - apk add --no-cache build-base cmake perl linux-headers musl-dev
+  script:
+    - cd backend-rs
+    - cargo build --release --target x86_64-unknown-linux-musl
+    - cp target/x86_64-unknown-linux-musl/release/cernia-backend-rs "$CI_PROJECT_DIR/cernia-server"
+    - chmod +x "$CI_PROJECT_DIR/cernia-server"
+    - ls -lh "$CI_PROJECT_DIR/cernia-server"
+    - ldd "$CI_PROJECT_DIR/cernia-server" 2>&1 || true
+  artifacts:
+    paths:
+      - cernia-server
+    expire_in: 7 days
+
+build_frontend:
+  stage: build
+  image: node:22-alpine
+  cache:
+    key: "npm-$CI_COMMIT_REF_SLUG"
+    paths:
+      - web-ui/.npm/
+  script:
+    - cd web-ui
+    - npm ci --cache .npm --prefer-offline || npm install --cache .npm
+    - npm run build
+  artifacts:
+    paths:
+      - web-ui/dist/
+    expire_in: 7 days
+  
+build_gallery_dl:
+  stage: build
+  image: python:3.12-slim
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends binutils
+  script:
+    - pip install --no-cache-dir gallery-dl pyinstaller
+    - pyinstaller --onefile --name gallery-dl "$(command -v gallery-dl)"
+    - mkdir -p tools
+    - cp dist/gallery-dl tools/gallery-dl
+    - chmod +x tools/gallery-dl
+  artifacts:
+    paths:
+      - tools/gallery-dl
+    expire_in: 7 days
+
+
+build_gifsicle:
+  stage: build
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache build-base autoconf automake git
+  script:
+    - git clone --depth 1 https://github.com/kohler/gifsicle.git /tmp/gifsicle
+    - cd /tmp/gifsicle
+    - ./bootstrap.sh
+    - ./configure LDFLAGS="-static" --disable-gifview --disable-gifdiff
+    - make -j"$(nproc)"
+    - mkdir -p "$CI_PROJECT_DIR/tools"
+    - cp src/gifsicle "$CI_PROJECT_DIR/tools/gifsicle"
+    - chmod +x "$CI_PROJECT_DIR/tools/gifsicle"
+  artifacts:
+    paths:
+      - tools/gifsicle
+    expire_in: 7 days
+
+package_release:
+  stage: package
+  image: alpine:latest
+  needs:
+    - build_backend
+    - build_frontend
+  script:
+    - mkdir -p release/web-ui
+    - cp cernia-server release/cernia-server
+    - cp -r web-ui/dist release/web-ui/dist
+    - ls -la release/ release/web-ui/
+  artifacts:
+    name: "cernia-linux-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - release/
+    expire_in: 7 days
+

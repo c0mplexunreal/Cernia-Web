@@ -1,0 +1,29 @@
+# Staging / Dev runs on port 8081 in parallel with production (8080)
+dev.c0mplex.site {
+    request_body {
+        max_size 310MB
+    }
+
+    reverse_proxy 127.0.0.1:8081 {
+        health_uri /health
+        transport http {
+            read_timeout 300s
+            write_timeout 300s
+        }
+    }
+}
+
+# Blue-Green production example: swap 8080 <-> 8082 after new binary passes /health
+# c0mplex.site {
+#     request_body {
+#         max_size 310MB
+#     }
+#
+#     reverse_proxy 127.0.0.1:8080 {
+#         health_uri /health
+#         transport http {
+#             read_timeout 300s
+#             write_timeout 300s
+#         }
+#     }
+# }
